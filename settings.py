@@ -14,5 +14,11 @@ DATABASES = {"default": {
 ROOT_URLCONF = "board.views"
 DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 DATA_UPLOAD_MAX_MEMORY_SIZE = 8388608
-MIDDLEWARE = ["django.middleware.security.SecurityMiddleware"]
+MIDDLEWARE = ["django.middleware.security.SecurityMiddleware", "board.http.RequestPolicy"]
 BEHIND_CADDY = os.getenv("BEHIND_CADDY") == "1"
+LOGGING = {
+    "version":1,
+    "disable_existing_loggers":False,
+    "handlers":{"quiet":{"class":"logging.NullHandler"}},
+    "loggers":{"django.request":{"handlers":["quiet"],"propagate":False}},
+}

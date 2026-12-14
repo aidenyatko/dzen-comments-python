@@ -1,5 +1,8 @@
 import json
 import secrets
+from django.core.exceptions import ValidationError
+from xml.etree.ElementTree import ParseError
+from defusedxml.common import DefusedXmlException
 from io import BytesIO
 import jwt
 import redis
@@ -99,7 +102,7 @@ def comments(request):
         return handle(request)
     except jwt.InvalidTokenError:
         return JsonResponse({"error":"Refresh your verification code"}, status=401)
-    except Exception:
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, ValidationError, ParseError, DefusedXmlException, Comment.DoesNotExist, Image.DecompressionBombError):
         return JsonResponse({"error":"Check your fields, markup and attachment"}, status=400)
 
 def health(request):
