@@ -18,7 +18,7 @@ class Comment(models.Model):
     root = models.IntegerField(null=True)
     body = models.TextField()
     attachment = models.TextField()
-    ip = models.GenericIPAddressField()
+    ip = models.CharField(max_length=64)
     agent = models.CharField(max_length=512)
 
     class Meta:

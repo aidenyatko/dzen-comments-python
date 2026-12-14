@@ -1,4 +1,9 @@
 import json
+import hashlib
+import hmac
+import ipaddress
+import redis
+from django.conf import settings
 import time
 import uuid
 from django.http import JsonResponse
@@ -12,11 +17,29 @@ class RequestPolicy:
 
     def __init__(self, get_response):
         self.get_response = get_response
+        self.cache = redis.Redis(host="redis", socket_timeout=2, socket_connect_timeout=2)
 
     def dispatch(self, request, route):
         if request.method == "POST" and (request.content_type != "application/json"
             or request.headers.get("Sec-Fetch-Site") == "cross-site"):
             return JsonResponse({}, status=403)
+        ip = request.META.get("REMOTE_ADDR","127.0.0.1")
+        if settings.BEHIND_CADDY:
+            ip = request.headers.get("X-Forwarded-For", ip).split(",")[-1].strip()
+        address = ipaddress.ip_address(ip).packed
+        request.fingerprint = hmac.new(settings.SECRET_KEY.encode(), address, hashlib.sha256).hexdigest()
+        if route not in ("/health", "/other"):
+            limit = {"/auth":40, "/captcha":30}.get(route, 300)
+            if route == "/comments" and request.method == "POST":
+                limit = 20
+            key = f"limit:{request.fingerprint}:{route}:{request.method}"
+            count = self.cache.eval("""
+                local n=redis.call('INCR',KEYS[1])
+                if n==1 then redis.call('EXPIRE',KEYS[1],60) end
+                return n
+            """, 1, key)
+            if count > limit:
+                return JsonResponse({}, status=429)
         return self.get_response(request)
 
     def __call__(self, request):
