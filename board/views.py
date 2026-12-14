@@ -13,6 +13,7 @@ from .models import Comment
 from .comments import CommentService, CommentRepository
 from .validation import AttachmentService, CommentPolicy, check, encode
 from .graph import graphql_view
+from .sessions import sessions
 
 store = redis.Redis(host="redis", decode_responses=True)
 repository = CommentRepository()
@@ -81,6 +82,12 @@ def handle(request):
     if request.path == "/preview":
         policy.validate(data)
         return JsonResponse({"body":data["body"]})
+    data.pop("author_id", None)
+    if data.get("member") or "py_access" in request.COOKIES:
+        user = sessions.resolve(request)
+        if not user:
+            return JsonResponse({"code":"session_expired", "error":"Sign in again"}, status=401)
+        data.update(name=user.name, email=user.email, author_id=user.pk)
     if not challenge.consume(request, data):
         return JsonResponse({"error":"Incorrect or expired CAPTCHA"}, status=400)
     row = service.publish(data, request)
@@ -106,6 +113,7 @@ def download(request, pk):
     return JsonResponse({"data":data})
 
 urlpatterns = [
+    path("auth/<str:action>", sessions.handle),
     path("health", health), path("graphql", comments),
     path("captcha", captcha), path("comments", comments), path("preview", comments),
     path("files/<int:pk>", download),
