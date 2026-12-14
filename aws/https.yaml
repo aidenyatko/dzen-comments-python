@@ -1,6 +1,7 @@
 services:
-  edge:
+  app:
     environment:
+      HOSTS: "localhost,127.0.0.1,app,${DOMAIN}"
       BEHIND_CADDY: "1"
   caddy:
     image: caddy:2-alpine
@@ -13,7 +14,7 @@ services:
       - certificates:/data
       - config:/config
     depends_on:
-      edge:
+      app:
         condition: service_healthy
 volumes:
   certificates:

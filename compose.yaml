@@ -1,12 +1,42 @@
+x-db: &db
+  PGHOST: db
+  PGDATABASE: margin
+  PGUSER: margin
+  PGPASSWORD: ${DB_PASSWORD:-local-database}
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: margin
+      POSTGRES_USER: margin
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-local-database}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./postgres.sql:/docker-entrypoint-initdb.d/01-comments.sql:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "margin", "-d", "margin"]
+      interval: 3s
+      retries: 40
   app:
     build: .
-    volumes: ["data:/data"]
+    environment: *db
+    ports: ["127.0.0.1:3102:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
     restart: unless-stopped
   redis:
     image: redis:7-alpine
     command: redis-server --appendonly yes
-    volumes: ["cache:/data"]
+    volumes: ["state:/data"]
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -19,7 +49,7 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: board
       RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-local-board}
-    volumes: ["messages:/var/lib/rabbitmq"]
+    volumes: ["broker:/var/lib/rabbitmq"]
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
@@ -27,11 +57,12 @@ services:
       timeout: 12s
       retries: 30
   worker:
-    build: ./edge
-    command: node worker.js
+    build: .
+    command: python worker.py
     environment:
+      <<: *db
       BROKER_PASSWORD: ${BROKER_PASSWORD:-local-board}
-    volumes: ["data:/data"]
+
     restart: unless-stopped
     depends_on:
       app:
@@ -41,25 +72,11 @@ services:
       rabbit:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "process.exit(Date.now()-require('fs').statSync('/tmp/ready').mtimeMs<15000?0:1)"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-  edge:
-    volumes: ["data:/data:ro"]
-    build: ./edge
-    restart: unless-stopped
-    ports: ["127.0.0.1:3102:8000"]
-    depends_on:
-      worker:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1))"]
+      test: ["CMD", "python", "-c", "import os,time; assert time.time()-os.stat('/tmp/ready').st_mtime<15"]
       interval: 5s
       timeout: 3s
       retries: 20
 volumes:
-  data:
-  cache:
-  messages:
-
+  postgres:
+  state:
+  broker:
