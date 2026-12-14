@@ -1,27 +1,50 @@
 import json
 import secrets
 from io import BytesIO
-from threading import Lock
-from asgiref.sync import sync_to_async
-from django.core.cache import cache
-from django.http import JsonResponse, Http404
+import jwt
+import redis
+from datetime import datetime, timedelta, timezone
+from django.conf import settings
+from django.http import JsonResponse, Http404, HttpResponse
 from django.urls import path
 from django.views.static import serve
 from PIL import Image, ImageDraw, ImageFont
 from .models import Comment
 from .comments import CommentService, CommentRepository
 from .validation import AttachmentService, CommentPolicy, check, encode
+from .graph import graphql_view
 
-clients = set()
-lock = Lock()
+store = redis.Redis(host="redis", decode_responses=True)
 repository = CommentRepository()
 policy = CommentPolicy()
 service = CommentService(repository, policy, AttachmentService())
 
+class Challenge:
+    audience = "comments:create"
+
+    def issue(self, key, code):
+        store.set("challenge:"+key, code, ex=180)
+        return jwt.encode({"iss":"margin", "aud":self.audience, "sub":key,
+            "exp":datetime.now(timezone.utc)+timedelta(seconds=180)}, settings.SECRET_KEY, algorithm="HS256")
+
+    def consume(self, request, data):
+        header = request.headers.get("Authorization", "")
+        token = header.removeprefix("Bearer ")
+        claims = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"],
+            audience=self.audience, issuer="margin", options={"require":["exp","sub"]})
+        if not header.startswith("Bearer ") or claims["sub"] != data.get("id"):
+            raise jwt.InvalidTokenError
+        code = store.getdel("challenge:"+claims["sub"])
+        if not code:
+            raise jwt.InvalidTokenError
+        return code == str(data.get("code", "")).upper()
+
+challenge = Challenge()
+
 def captcha(request):
     key = secrets.token_hex(20)
     code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(5))
-    cache.set(key, code, 180)
+    token = challenge.issue(key, code)
     image = Image.new("RGB", (160, 50), "#edf1ff")
     pen = ImageDraw.Draw(image)
     for i, letter in enumerate(code):
@@ -29,33 +52,52 @@ def captcha(request):
     pen.line((0, 32, 160, 14), "#9685cf")
     buffer = BytesIO()
     image.save(buffer, "PNG")
-    return JsonResponse({"id": key, "image": encode("image/png", buffer)}, headers={"Cache-Control": "no-store"})
+    return JsonResponse({"id": key, "token":token, "image": encode("image/png", buffer)}, headers={"Cache-Control": "no-store"})
+
+def listing(request):
+    sort = request.GET.get("sort","created")
+    direction = request.GET.get("direction","desc")
+    page = int(request.GET.get("page",1))
+    check(sort in ("created","name","email") and direction in ("asc","desc") and page > 0)
+    version = store.get("generation") or 0
+    key = f"page:{version}:{sort}:{direction}:{page}"
+    cached = store.get(key)
+    if cached is not None:
+        return HttpResponse(cached, content_type="application/json", headers={"X-Cache":"HIT"})
+    response = JsonResponse(repository.listing(request.GET))
+    if page <= 100 and len(response.content) < 500000:
+        store.set(key, response.content, ex=30)
+    response["X-Cache"] = "MISS"
+    return response
 
 def handle(request):
     if request.method == "GET" and request.path == "/comments":
-        return JsonResponse(repository.listing(request.GET))
+        return listing(request)
     check(request.method == "POST" and request.content_type == "application/json")
     data = json.loads(request.body)
+    check(isinstance(data, dict))
+    if request.path == "/graphql":
+        return graphql_view(data)
     if request.path == "/preview":
         policy.validate(data)
-        return JsonResponse({"body": data["body"]})
-    with lock:
-        expected = cache.get(data["id"])
-        cache.delete(data["id"])
-    if not expected or expected != data["code"].upper():
+        return JsonResponse({"body":data["body"]})
+    if not challenge.consume(request, data):
         return JsonResponse({"error":"Incorrect or expired CAPTCHA"}, status=400)
     row = service.publish(data, request)
+    store.incr("generation")
     return JsonResponse({"id":row.pk}, status=201)
 
-async def comments(request):
+def comments(request):
     try:
-        response = await sync_to_async(handle)(request)
+        return handle(request)
+    except jwt.InvalidTokenError:
+        return JsonResponse({"error":"Refresh your verification code"}, status=401)
     except Exception:
         return JsonResponse({"error":"Check your fields, markup and attachment"}, status=400)
-    if response.status_code == 201:
-        for event in clients.copy():
-            event.set()
-    return response
+
+def health(request):
+    ready = bool(store.get("worker"))
+    return JsonResponse({"ready":ready}, status=200 if ready else 503)
 
 def download(request, pk):
     data = Comment.objects.filter(pk=pk).values_list("attachment", flat=True).first()
@@ -64,6 +106,7 @@ def download(request, pk):
     return JsonResponse({"data":data})
 
 urlpatterns = [
+    path("health", health), path("graphql", comments),
     path("captcha", captcha), path("comments", comments), path("preview", comments),
     path("files/<int:pk>", download),
     path("", serve, {"document_root":"public", "path":"index.html"}),

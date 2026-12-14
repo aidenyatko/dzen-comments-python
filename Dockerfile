@@ -10,4 +10,4 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 COPY --from=web /web/bundle.js public/bundle.js
-CMD ["sh","-c","python manage.py migrate --run-syncdb && uvicorn server:application --host 0.0.0.0 --port 8000"]
+CMD ["sh","-c","python manage.py migrate --run-syncdb && exec uvicorn server:application --no-proxy-headers --host 0.0.0.0 --port 8000"]

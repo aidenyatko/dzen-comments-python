@@ -1,10 +1,11 @@
-import os
 import asyncio
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings")
+import os
+import redis.asyncio as redis
 from django.core.asgi import get_asgi_application
 
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings")
 http = get_asgi_application()
-from board.views import clients
+cache = redis.Redis(host="redis", max_connections=1000)
 
 async def application(scope, receive, send):
     if scope["type"] == "http":
@@ -13,24 +14,22 @@ async def application(scope, receive, send):
         raise NotImplementedError
     await receive()
     if scope["path"] != "/ws":
-        return await send({"type": "websocket.close"})
-    await send({"type": "websocket.accept"})
-    event = asyncio.Event()
-    clients.add(event)
-    reader = asyncio.create_task(receive())
-    try:
-        while True:
-            update = asyncio.create_task(event.wait())
-            await asyncio.wait([reader, update], return_when=asyncio.FIRST_COMPLETED)
-            if reader.done():
-                if reader.result()["type"] == "websocket.disconnect":
-                    break
-                reader = asyncio.create_task(receive())
-            if event.is_set():
-                event.clear()
-                await send({"type": "websocket.send", "text": "updated"})
-            update.cancel()
-    finally:
-        clients.discard(event)
-        reader.cancel()
-        update.cancel()
+        return await send({"type":"websocket.close"})
+    async with cache.pubsub() as stream:
+        await stream.subscribe("updates")
+        await stream.get_message(timeout=5)
+        await send({"type":"websocket.accept"})
+        async def forward():
+            async for item in stream.listen():
+                if item["type"] == "message":
+                    await send({"type":"websocket.send", "text":"updated"})
+        async def disconnect():
+            while (await receive())["type"] != "websocket.disconnect":
+                pass
+        tasks = [asyncio.create_task(forward()), asyncio.create_task(disconnect())]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)

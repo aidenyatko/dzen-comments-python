@@ -39,5 +39,5 @@ class CommentService:
         target = self.repository.get(parent) if parent is not None else None
         return self.repository.create(name=data["name"], email=data["email"], home=data.get("home",""),
             body=data["body"], created=time.time_ns()//1000000, parent=target,
-            root=(target.root or target.pk) if target else None, ip=request.headers.get("X-Client-IP",request.META.get("REMOTE_ADDR","127.0.0.1")),
+            root=(target.root or target.pk) if target else None, ip=request.META.get("REMOTE_ADDR","127.0.0.1"),
             agent=request.headers.get("User-Agent","")[:512], attachment=self.files.decode(data.get("attachment")))

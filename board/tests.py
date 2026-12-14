@@ -1,11 +1,12 @@
 from django.test import TestCase
-from django.core.cache import cache
+from .views import store
 
 class CommentTests(TestCase):
     def post(self, **fields):
-        key = self.client.get("/captcha").json()["id"]
-        data = dict(id=key, code=cache.get(key), name="Jane", email="j@example.com", body="Hello")
-        return self.client.post("/comments", data | fields, content_type="application/json")
+        challenge = self.client.get("/captcha").json()
+        key = challenge["id"]
+        data = dict(id=key, code=store.get("challenge:"+key), name="Jane", email="j@example.com", body="Hello")
+        return self.client.post("/comments", data | fields, content_type="application/json", HTTP_AUTHORIZATION="Bearer "+challenge["token"])
 
     def test_invalid(self):
         for body in [

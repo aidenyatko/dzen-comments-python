@@ -21,7 +21,15 @@ services:
   app:
     build: .
     environment: *db
+    ports: ["127.0.0.1:3102:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
     depends_on:
+      redis:
+        condition: service_healthy
       db:
         condition: service_healthy
     restart: unless-stopped
@@ -49,8 +57,8 @@ services:
       timeout: 12s
       retries: 30
   worker:
-    build: ./edge
-    command: node worker.js
+    build: .
+    command: python worker.py
     environment:
       <<: *db
       BROKER_PASSWORD: ${BROKER_PASSWORD:-local-board}
@@ -64,20 +72,7 @@ services:
       rabbit:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "process.exit(Date.now()-require('fs').statSync('/tmp/ready').mtimeMs<15000?0:1)"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-  edge:
-    environment: *db
-    build: ./edge
-    restart: unless-stopped
-    ports: ["127.0.0.1:3102:8000"]
-    depends_on:
-      worker:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1))"]
+      test: ["CMD", "python", "-c", "import os,time; assert time.time()-os.stat('/tmp/ready').st_mtime<15"]
       interval: 5s
       timeout: 3s
       retries: 20

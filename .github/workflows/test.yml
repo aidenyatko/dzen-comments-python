@@ -14,7 +14,7 @@ jobs:
       - run: docker compose build
       - run: docker compose run --rm app sh test.sh
       - run: docker compose up -d --wait --wait-timeout 180
-      - run: docker compose exec -T -e TEST_DATA=disposable worker node integration.js
+      - run: docker compose exec -T -e TEST_DATA=disposable app python integration.py
       - if: failure()
         run: docker compose logs --tail 50
       - if: always()
