@@ -7,7 +7,7 @@ from io import BytesIO
 from threading import Lock
 
 from asgiref.sync import sync_to_async
-from defusedxml.ElementTree import fromstring
+from defusedxml.ElementTree import iterparse
 from django.core.cache import cache
 from django.core.validators import validate_email, URLValidator
 from django.db.models import BooleanField, Case, When, Value
@@ -49,8 +49,11 @@ def validate(data):
         url(data["home"])
         check(len(data["home"]) <= 500)
     body = data["body"]
-    check(len(body) <= 5000 and not re.search(r"<[!?]|<[^>]*/>|xmlns", body))
-    root = fromstring("<root>" + body + "</root>")
+    check(len(body) <= 5000 and not re.search(r"<[!?]|<[^>]*/>", body))
+    parser = iterparse(BytesIO(("<root>" + body + "</root>").encode()), events=("start-ns", "end"))
+    for event, _ in parser:
+        check(event != "start-ns")
+    root = parser.root
     check("".join(root.itertext()).strip())
     for node in root.iter():
         if node is root:
@@ -135,4 +138,3 @@ urlpatterns = [
     path("", serve, {"document_root":"public", "path":"index.html"}),
     path("<path:path>", serve, {"document_root":"public"}),
 ]
-

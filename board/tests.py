@@ -8,7 +8,15 @@ class CommentTests(TestCase):
         return self.client.post("/comments", data | fields, content_type="application/json")
 
     def test_invalid(self):
-        for body in ["<i>x", "<script>x</script>", '<a href="javascript:x">x</a>']:
+        for body in [
+          "<i>open",
+          "<strong><i>x</strong></i>",
+          "<i xmlns=\"urn:extra\">x</i>",
+          "<a href=\"https://example.org\"><a href=\"https://example.net\">x</a></a>",
+          "<code class=\"foo\">x</code>",
+          "<script>bad</script>",
+          "<a href=\"javascript:x\">x</a>"
+        ]:
             self.assertEqual(self.post(body=body).status_code, 400)
         self.assertEqual(self.post(code="").status_code, 400)
 
@@ -20,3 +28,6 @@ class CommentTests(TestCase):
         self.assertEqual(result["rows"][1]["parent"], root)
         self.assertTrue(result["rows"][1]["file"])
         self.assertNotIn("ip", result["rows"][0])
+
+    def test_valid_fragment(self):
+        self.assertEqual(self.post(body="Example xmlns value <a href=\"https://example.org\" title=\"xmlns\"><code><i><strong>Hi &amp; bye</strong></i></code></a>").status_code, 201)
