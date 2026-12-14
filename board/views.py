@@ -109,7 +109,7 @@ def handle(request):
     target = Comment.objects.get(pk=parent) if parent is not None else None
     row = Comment.objects.create(name=data["name"], email=data["email"], home=data.get("home",""),
         body=data["body"], created=time.time_ns()//1000000, parent=target,
-        root=(target.root or target.pk) if target else None, ip=request.META.get("REMOTE_ADDR","127.0.0.1"),
+        root=(target.root or target.pk) if target else None, ip=request.headers.get("X-Client-IP",request.META.get("REMOTE_ADDR","127.0.0.1")),
         agent=request.headers.get("User-Agent","")[:512], attachment=attachment(data.get("attachment")))
     return JsonResponse({"id":row.pk}, status=201)
 
@@ -135,3 +135,4 @@ urlpatterns = [
     path("", serve, {"document_root":"public", "path":"index.html"}),
     path("<path:path>", serve, {"document_root":"public"}),
 ]
+
