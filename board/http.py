@@ -1,3 +1,4 @@
+import os
 import json
 import hashlib
 import hmac
@@ -29,7 +30,7 @@ class RequestPolicy:
         address = ipaddress.ip_address(ip).packed
         request.fingerprint = hmac.new(settings.SECRET_KEY.encode(), address, hashlib.sha256).hexdigest()
         if route not in ("/health", "/other"):
-            limit = {"/auth":40, "/captcha":30}.get(route, 300)
+            limit = {"/auth":40, "/captcha":30}.get(route, int(os.getenv("READS_PER_MINUTE", "300")))
             if route == "/comments" and request.method == "POST":
                 limit = 20
             key = f"limit:{request.fingerprint}:{route}:{request.method}"

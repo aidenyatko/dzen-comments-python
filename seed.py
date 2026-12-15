@@ -10,7 +10,7 @@ with psycopg.connect() as db:
     if db.execute("SELECT id FROM comments LIMIT 1").fetchone():
         raise SystemExit("Database is not empty")
     db.execute("""
-    ALTER TABLE comments DISABLE TRIGGER comment_created_event;
+    ALTER TABLE comments DISABLE TRIGGER USER;
     INSERT INTO comments(id,parent,root,name,email,home,body,created,ip,agent,attachment)
     SELECT i,
       CASE WHEN i%5<>1 THEN i-((i-1)%5) END,
@@ -20,7 +20,7 @@ with psycopg.connect() as db:
       'Sample discussion entry '||i,1700000000000+i,'127.0.0.1','fixture',''
     FROM generate_series(1,1000000) AS sequence(i);
     SELECT setval(pg_get_serial_sequence('comments','id'),1000000);
-    ALTER TABLE comments ENABLE TRIGGER comment_created_event;
+    ALTER TABLE comments ENABLE TRIGGER USER;
     
     
   """)
