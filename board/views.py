@@ -16,6 +16,7 @@ from .models import Comment
 from .comments import CommentService, CommentRepository
 from .validation import AttachmentService, CommentPolicy, check, encode
 from .graph import graphql_view
+from .search import CommentIndex
 from .sessions import sessions
 
 store = redis.Redis(host="redis", decode_responses=True)
@@ -116,6 +117,7 @@ def download(request, pk):
     return JsonResponse({"data":data})
 
 urlpatterns = [
+    path("search", CommentIndex().query),
     path("auth/<str:action>", sessions.handle),
     path("health", health), path("graphql", comments),
     path("captcha", captcha), path("comments", comments), path("preview", comments),
