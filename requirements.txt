@@ -3,7 +3,7 @@ uvicorn[standard]>=0.35,<1
 Pillow>=13.0.0,<14
 defusedxml==0.7.1
 whitenoise>=6,<7
-psycopg[binary]>=3.2,<4
+psycopg[binary]>=3.3.10,<4
 redis>=5.1,<7
 PyJWT>=2.10,<3
 graphql-core>=3.2,<3.3
