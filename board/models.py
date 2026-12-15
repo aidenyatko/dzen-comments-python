@@ -1,6 +1,15 @@
 from django.db import models
 
+class Account(models.Model):
+    name = models.CharField(max_length=64, unique=True)
+    email = models.EmailField(unique=True)
+    password_hash = models.CharField(max_length=256)
+
+    class Meta:
+        db_table = "accounts"
+
 class Comment(models.Model):
+    author = models.ForeignKey(Account, null=True, on_delete=models.SET_NULL)
     name = models.CharField(max_length=64)
     email = models.EmailField()
     home = models.CharField(max_length=500)
@@ -9,7 +18,7 @@ class Comment(models.Model):
     root = models.IntegerField(null=True)
     body = models.TextField()
     attachment = models.TextField()
-    ip = models.GenericIPAddressField()
+    ip = models.CharField(max_length=64)
     agent = models.CharField(max_length=512)
 
     class Meta:

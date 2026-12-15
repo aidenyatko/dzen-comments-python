@@ -1,37 +1,55 @@
-import base64
 import json
-import re
 import secrets
-import time
+from django.core.exceptions import ValidationError
+from xml.etree.ElementTree import ParseError
+from defusedxml.common import DefusedXmlException
 from io import BytesIO
-from threading import Lock
-
-from asgiref.sync import sync_to_async
-from defusedxml.ElementTree import fromstring
-from django.core.cache import cache
-from django.core.validators import validate_email, URLValidator
-from django.db.models import BooleanField, Case, When, Value
-from django.http import JsonResponse, Http404
+import jwt
+import redis
+from datetime import datetime, timedelta, timezone
+from django.conf import settings
+from django.http import JsonResponse, Http404, HttpResponse
 from django.urls import path
 from django.views.static import serve
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 from .models import Comment
+from .comments import CommentService, CommentRepository
+from .validation import AttachmentService, CommentPolicy, check, encode
+from .graph import graphql_view
+from .search import CommentIndex
+from .sessions import sessions
 
-clients = set()
-lock = Lock()
-url = URLValidator(schemes=["http", "https"])
+store = redis.Redis(host="redis", decode_responses=True)
+repository = CommentRepository()
+policy = CommentPolicy()
+service = CommentService(repository, policy, AttachmentService())
 
-def check(condition):
-    if not condition:
-        raise ValueError
+class Challenge:
+    audience = "comments:create"
 
-def encode(kind, buffer):
-    return "data:" + kind + ";base64," + base64.b64encode(buffer.getvalue()).decode()
+    def issue(self, key, code):
+        store.set("challenge:"+key, code, ex=180)
+        return jwt.encode({"iss":"margin", "aud":self.audience, "sub":key,
+            "exp":datetime.now(timezone.utc)+timedelta(seconds=180)}, settings.SECRET_KEY, algorithm="HS256")
+
+    def consume(self, request, data):
+        header = request.headers.get("Authorization", "")
+        token = header.removeprefix("Bearer ")
+        claims = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"],
+            audience=self.audience, issuer="margin", options={"require":["exp","sub"]})
+        if not header.startswith("Bearer ") or claims["sub"] != data.get("id"):
+            raise jwt.InvalidTokenError
+        code = store.getdel("challenge:"+claims["sub"])
+        if not code:
+            raise jwt.InvalidTokenError
+        return code == str(data.get("code", "")).upper()
+
+challenge = Challenge()
 
 def captcha(request):
     key = secrets.token_hex(20)
     code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(5))
-    cache.set(key, code, 180)
+    token = challenge.issue(key, code)
     image = Image.new("RGB", (160, 50), "#edf1ff")
     pen = ImageDraw.Draw(image)
     for i, letter in enumerate(code):
@@ -39,89 +57,58 @@ def captcha(request):
     pen.line((0, 32, 160, 14), "#9685cf")
     buffer = BytesIO()
     image.save(buffer, "PNG")
-    return JsonResponse({"id": key, "image": encode("image/png", buffer)}, headers={"Cache-Control": "no-store"})
+    return JsonResponse({"id": key, "token":token, "image": encode("image/png", buffer)}, headers={"Cache-Control": "no-store"})
 
-def validate(data):
-    check(re.fullmatch("[a-zA-Z0-9]{1,64}", data["name"]))
-    validate_email(data["email"])
-    check(len(data["email"]) <= 254)
-    if data.get("home", "") != "":
-        url(data["home"])
-        check(len(data["home"]) <= 500)
-    body = data["body"]
-    check(len(body) <= 5000 and not re.search(r"<[!?]|<[^>]*/>|xmlns", body))
-    root = fromstring("<root>" + body + "</root>")
-    check("".join(root.itertext()).strip())
-    for node in root.iter():
-        if node is root:
-            continue
-        if node.tag == "a":
-            check(set(node.attrib) <= {"href", "title"} and node.find(".//a") is None)
-            url(node.attrib["href"])
-        else:
-            check(node.tag in ("strong", "i", "code") and not node.attrib)
-
-def attachment(value):
-    if not value:
-        return ""
-    prefix, payload = value.split(",", 1)
-    raw = base64.b64decode(payload, validate=True)
-    if prefix == "data:text/plain;base64":
-        check(len(raw) <= 102400 and "\0" not in raw.decode())
-        return value
-    with Image.open(BytesIO(raw), formats=["JPEG", "GIF", "PNG"]) as image:
-        check(prefix == "data:image/" + image.format.lower() + ";base64")
-        check(image.width * image.height <= 20000000)
-        result = ImageOps.exif_transpose(image).convert("RGBA")
-        result.thumbnail((320, 240))
-        buffer = BytesIO()
-        result.save(buffer, "PNG")
-        return encode("image/png", buffer)
-
-def listing(query):
-    sort = query.get("sort", "created")
-    direction = query.get("direction", "desc")
-    page = int(query.get("page", 1))
-    check(sort in ("name", "email", "created") and direction in ("asc", "desc") and 1 <= page <= 9999999)
-    prefix = "-" if direction == "desc" else ""
-    rows = Comment.objects.annotate(file=Case(When(attachment="", then=Value(False)), default=Value(True), output_field=BooleanField())).values("id","name","email","home","body","created","parent","root","file")
-    roots = rows.filter(root=None).order_by(prefix+sort, prefix+"id")
-    items = list(roots[(page-1)*25:page*25])
-    replies = rows.filter(root__in=[r["id"] for r in items]).order_by("id")
-    return JsonResponse({"count": roots.count(), "rows": items+list(replies)})
+def listing(request):
+    sort = request.GET.get("sort","created")
+    direction = request.GET.get("direction","desc")
+    page = int(request.GET.get("page",1))
+    check(sort in ("created","name","email") and direction in ("asc","desc") and page > 0)
+    version = store.get("generation") or 0
+    key = f"page:{version}:{sort}:{direction}:{page}"
+    cached = store.get(key)
+    if cached is not None:
+        return HttpResponse(cached, content_type="application/json", headers={"X-Cache":"HIT"})
+    response = JsonResponse(repository.listing(request.GET))
+    if page <= 100 and len(response.content) < 500000:
+        store.set(key, response.content, ex=30)
+    response["X-Cache"] = "MISS"
+    return response
 
 def handle(request):
     if request.method == "GET" and request.path == "/comments":
-        return listing(request.GET)
+        return listing(request)
     check(request.method == "POST" and request.content_type == "application/json")
     data = json.loads(request.body)
+    check(isinstance(data, dict))
+    if request.path == "/graphql":
+        return graphql_view(data)
     if request.path == "/preview":
-        validate(data)
-        return JsonResponse({"body": data["body"]})
-    with lock:
-        expected = cache.get(data["id"])
-        cache.delete(data["id"])
-    if not expected or expected != data["code"].upper():
+        policy.validate(data)
+        return JsonResponse({"body":data["body"]})
+    data.pop("author_id", None)
+    if data.get("member") or "py_access" in request.COOKIES:
+        user = sessions.resolve(request)
+        if not user:
+            return JsonResponse({"code":"session_expired", "error":"Sign in again"}, status=401)
+        data.update(name=user.name, email=user.email, author_id=user.pk)
+    if not challenge.consume(request, data):
         return JsonResponse({"error":"Incorrect or expired CAPTCHA"}, status=400)
-    validate(data)
-    parent = data.get("parent")
-    check(parent is None or type(parent) is int)
-    target = Comment.objects.get(pk=parent) if parent is not None else None
-    row = Comment.objects.create(name=data["name"], email=data["email"], home=data.get("home",""),
-        body=data["body"], created=time.time_ns()//1000000, parent=target,
-        root=(target.root or target.pk) if target else None, ip=request.headers.get("X-Client-IP",request.META.get("REMOTE_ADDR","127.0.0.1")),
-        agent=request.headers.get("User-Agent","")[:512], attachment=attachment(data.get("attachment")))
+    row = service.publish(data, request)
+    store.incr("generation")
     return JsonResponse({"id":row.pk}, status=201)
 
-async def comments(request):
+def comments(request):
     try:
-        response = await sync_to_async(handle)(request)
-    except Exception:
+        return handle(request)
+    except jwt.InvalidTokenError:
+        return JsonResponse({"error":"Refresh your verification code"}, status=401)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, ValidationError, ParseError, DefusedXmlException, Comment.DoesNotExist, Image.DecompressionBombError):
         return JsonResponse({"error":"Check your fields, markup and attachment"}, status=400)
-    if response.status_code == 201:
-        for event in clients.copy():
-            event.set()
-    return response
+
+def health(request):
+    ready = bool(store.get("worker"))
+    return JsonResponse({"ready":ready}, status=200 if ready else 503)
 
 def download(request, pk):
     data = Comment.objects.filter(pk=pk).values_list("attachment", flat=True).first()
@@ -130,9 +117,11 @@ def download(request, pk):
     return JsonResponse({"data":data})
 
 urlpatterns = [
+    path("search", CommentIndex().query),
+    path("auth/<str:action>", sessions.handle),
+    path("health", health), path("graphql", comments),
     path("captcha", captcha), path("comments", comments), path("preview", comments),
     path("files/<int:pk>", download),
     path("", serve, {"document_root":"public", "path":"index.html"}),
     path("<path:path>", serve, {"document_root":"public"}),
 ]
-
