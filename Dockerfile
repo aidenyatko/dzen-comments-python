@@ -5,7 +5,7 @@ RUN npm ci --no-audit --no-fund
 COPY client.jsx .
 RUN ./node_modules/.bin/esbuild client.jsx --bundle --minify --outfile=bundle.js
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
