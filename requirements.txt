@@ -1,4 +1,4 @@
-Django>=5.2,<5.3
+Django>=6.1.4,<6.2
 uvicorn[standard]>=0.35,<1
 Pillow>=13.0.0,<14
 defusedxml==0.7.1
