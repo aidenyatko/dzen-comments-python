@@ -83,6 +83,12 @@ def invalidate():
     except redis.RedisError:
         print('{"event":"cache_invalidation_delayed"}', flush=True)
 
+def replies(request, pk):
+    try:
+        return JsonResponse(repository.children(pk, request.GET.get("before")))
+    except (ValueError,TypeError):
+        return JsonResponse({"error":"Invalid cursor"},status=400)
+
 def handle(request):
     if request.method == "GET" and request.path == "/comments":
         return listing(request)
@@ -132,6 +138,7 @@ def download(request, pk):
     return JsonResponse({"data":data})
 
 urlpatterns = [
+    path("replies/<int:pk>", replies),
     path("search", CommentIndex().query),
     path("auth/<str:action>", sessions.handle),
     path("health", health), path("graphql", comments),

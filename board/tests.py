@@ -26,8 +26,19 @@ class CommentTests(TestCase):
         self.assertEqual(self.post(parent=root, attachment="data:text/plain;base64,SGk=").status_code, 201)
         result = self.client.get("/comments").json()
         self.assertEqual(result["count"], 1)
-        self.assertEqual(result["rows"][1]["parent"], root)
-        self.assertTrue(result["rows"][1]["file"])
+        self.assertEqual(len(result["rows"]),1)
+        self.assertTrue(result["rows"][0]["hasReplies"])
+        child=self.client.get(f"/replies/{root}").json()["rows"][0]
+        self.assertTrue(child["file"])
+        self.assertEqual(child["parent"],root)
+        from .models import Comment
+        Comment.objects.bulk_create([Comment(parent_id=root,root=root,body=f"Reply {i}",name="A",
+            email="a@example.org",created=i,ip="test") for i in range(21)])
+        first=self.client.get(f"/replies/{root}").json()
+        more=self.client.get(f"/replies/{root}",{"before":first["next"]}).json()
+        self.assertEqual(len(first["rows"]),20)
+        self.assertIsNone(more["next"])
+        self.assertEqual(len({r["id"] for r in first["rows"]+more["rows"]}),22)
         self.assertNotIn("ip", result["rows"][0])
 
     def test_valid_fragment(self):

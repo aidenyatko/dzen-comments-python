@@ -47,7 +47,7 @@ class RequestPolicy:
         start = time.monotonic()
         rid = uuid.uuid4().hex
         route = request.path if request.path in ("/captcha","/graphql","/health","/comments","/preview","/search") else (
-            "/auth" if request.path.startswith("/auth/") else "/other")
+            "/replies" if request.path.startswith("/replies/") else "/auth" if request.path.startswith("/auth/") else "/other")
         try:
             response = self.dispatch(request, route)
         except Exception:
