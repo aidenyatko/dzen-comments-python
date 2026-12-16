@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Any
+from email.message import Message
 import json
 import os
 from urllib.request import Request, urlopen
@@ -8,7 +11,7 @@ import psycopg
 if os.environ.get("TEST_DATA") != "disposable":
     raise SystemExit("Use an isolated database")
 
-def request(path, data=None, token=None):
+def request(path: str, data: dict[str,Any]|None=None, token: str|None=None) -> tuple[int, dict[str,Any],Message]:
     headers = {"Content-Type":"application/json"}
     if token:
         headers["Authorization"] = "Bearer "+token
@@ -20,7 +23,7 @@ def request(path, data=None, token=None):
     except HTTPError as error:
         return error.code, json.load(error), error.headers
 
-_, challenge, _ = request("/captcha")
+status, challenge, headers = request("/captcha")
 body = {"id":challenge["id"],"code":"00000"}
 token = challenge["token"]
 assert request("/comments", body, token+"bad")[0] == 401

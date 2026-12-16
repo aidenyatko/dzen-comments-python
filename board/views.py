@@ -1,3 +1,7 @@
+from __future__ import annotations
+from typing import Any
+from django.http import HttpRequest
+from .contracts import Draft
 import json
 import secrets
 from django.core.exceptions import ValidationError
@@ -27,12 +31,12 @@ service = CommentService(repository, policy, AttachmentService())
 class Challenge:
     audience = "comments:create"
 
-    def issue(self, key, code):
+    def issue(self, key: str, code: str) -> str:
         store.set("challenge:"+key, code, ex=180)
         return jwt.encode({"iss":"margin", "aud":self.audience, "sub":key,
             "exp":datetime.now(timezone.utc)+timedelta(seconds=180)}, settings.SECRET_KEY, algorithm="HS256")
 
-    def consume(self, header, data):
+    def consume(self, header: str, data: Draft) -> bool:
         token = header.removeprefix("Bearer ")
         claims = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"],
             audience=self.audience, issuer="margin", options={"require":["exp","sub"]})
@@ -45,7 +49,7 @@ class Challenge:
 
 challenge = Challenge()
 
-def captcha(request):
+def captcha(request: HttpRequest) -> JsonResponse:
     key = secrets.token_hex(20)
     code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(5))
     token = challenge.issue(key, code)
@@ -58,7 +62,7 @@ def captcha(request):
     image.save(buffer, "PNG")
     return JsonResponse({"id": key, "token":token, "image": encode("image/png", buffer)}, headers={"Cache-Control": "no-store"})
 
-def listing(request):
+def listing(request: HttpRequest) -> HttpResponse:
     sort = request.GET.get("sort","created")
     direction = request.GET.get("direction","desc")
     page = int(request.GET.get("page",1))
@@ -77,19 +81,19 @@ def listing(request):
 class IncorrectCode(Exception):
     pass
 
-def invalidate():
+def invalidate() -> None:
     try:
         store.incr("generation")
     except redis.RedisError:
         print('{"event":"cache_invalidation_delayed"}', flush=True)
 
-def replies(request, pk):
+def replies(request: HttpRequest, pk: int) -> JsonResponse:
     try:
         return JsonResponse(repository.children(pk, request.GET.get("before")))
     except (ValueError,TypeError):
         return JsonResponse({"error":"Invalid cursor"},status=400)
 
-def handle(request):
+def handle(request: HttpRequest) -> HttpResponse:
     if request.method == "GET" and request.path == "/comments":
         return listing(request)
     check(request.method == "POST" and request.content_type == "application/json")
@@ -106,7 +110,7 @@ def handle(request):
         if not user:
             return JsonResponse({"code":"session_expired", "error":"Sign in again"}, status=401)
         data.update(name=user.name, email=user.email, author_id=user.pk)
-    def verify():
+    def verify() -> None:
         if not challenge.consume(request.headers.get('Authorization',''), data):
             raise IncorrectCode
     mobile = any(k in request.headers.get("User-Agent","").lower() for k in ("mobile","android","iphone"))
@@ -115,7 +119,7 @@ def handle(request):
     invalidate()
     return JsonResponse({"id":row.pk}, status=201)
 
-def comments(request):
+def comments(request: HttpRequest) -> HttpResponse:
     try:
         return handle(request)
     except PublicationConflict:
@@ -127,11 +131,11 @@ def comments(request):
     except (ValueError, KeyError, TypeError, AttributeError, OSError, ValidationError, ParseError, DefusedXmlException, Comment.DoesNotExist, Image.DecompressionBombError):
         return JsonResponse({"error":"Check your fields, markup and attachment"}, status=400)
 
-def health(request):
+def health(request: HttpRequest) -> JsonResponse:
     ready = bool(store.get("worker"))
     return JsonResponse({"ready":ready}, status=200 if ready else 503)
 
-def download(request, pk):
+def download(request: HttpRequest, pk: int) -> JsonResponse:
     data = Comment.objects.filter(pk=pk).values_list("attachment", flat=True).first()
     if not data:
         raise Http404

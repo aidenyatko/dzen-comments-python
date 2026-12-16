@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 import ipaddress
 import json
@@ -7,10 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-def run(*args):
+def run(*args: str) -> str:
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Provision a new host or upload a committed release")
     parser.add_argument("action", choices=["plan", "create", "release"])
     parser.add_argument("--stack", required=True)

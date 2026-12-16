@@ -1,3 +1,5 @@
+from __future__ import annotations
+from typing import Any
 import re
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -12,10 +14,10 @@ from .models import Account
 class SessionService:
     cookies = (("access", "/", 900), ("refresh", "/auth", 604800))
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.redis = redis.Redis(host="redis", decode_responses=True)
 
-    def issue(self, user):
+    def issue(self, user: Account) -> dict[str,str]:
         tokens = {}
         sid = uuid.uuid4().hex
         self.redis.set("session:"+sid, str(user.pk), ex=604800)
@@ -25,7 +27,7 @@ class SessionService:
             tokens[kind] = token
         return tokens
 
-    def resolve(self, token, kind="access", consume=False):
+    def resolve(self, token: str, kind: str="access", consume: bool=False) -> Account|None:
         try:
             claims = jwt.decode(token, settings.SECRET_KEY,
                 algorithms=["HS256"], issuer="margin", audience=kind, options={"require":["sub","sid","exp"]})
@@ -36,7 +38,7 @@ class SessionService:
             return None
         return Account.objects.filter(pk=claims["sub"]).first()
 
-    def authenticate(self, action, data):
+    def authenticate(self, action: str, data: dict[str,Any]) -> Account|None:
         email = data["email"].strip().lower()
         validate_email(email)
         password = data["password"]

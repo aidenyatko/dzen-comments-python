@@ -1,3 +1,6 @@
+from __future__ import annotations
+from typing import Callable
+from django.http import HttpRequest, HttpResponse
 import os
 import json
 import hashlib
@@ -16,11 +19,11 @@ class RequestPolicy:
     codes = {400:"invalid", 401:"unauthorized", 403:"forbidden", 404:"not_found",
              405:"method", 409:"conflict", 413:"too_large", 429:"rate_limited"}
 
-    def __init__(self, get_response):
+    def __init__(self, get_response: Callable[[HttpRequest],HttpResponse]) -> None:
         self.get_response = get_response
         self.cache = redis.Redis(host="redis", socket_timeout=2, socket_connect_timeout=2)
 
-    def dispatch(self, request, route):
+    def dispatch(self, request: HttpRequest, route: str) -> HttpResponse:
         if request.method == "POST" and (request.content_type != "application/json"
             or request.headers.get("Sec-Fetch-Site") == "cross-site"):
             return JsonResponse({}, status=403)
@@ -39,11 +42,13 @@ class RequestPolicy:
                 if n==1 then redis.call('EXPIRE',KEYS[1],60) end
                 return n
             """, 1, key)
+            if not isinstance(count, int):
+                raise TypeError("Invalid quota counter")
             if count > limit:
                 return JsonResponse({}, status=429)
         return self.get_response(request)
 
-    def __call__(self, request):
+    def __call__(self, request: HttpRequest) -> HttpResponse:
         start = time.monotonic()
         rid = uuid.uuid4().hex
         route = request.path if request.path in ("/captcha","/graphql","/health","/comments","/preview","/search") else (
