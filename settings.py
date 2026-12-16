@@ -1,7 +1,7 @@
 import os
-import secrets
+from board.signing import signing_key
 
-SECRET_KEY = os.getenv("SECRET_KEY") or secrets.token_hex(32)
+SECRET_KEY = signing_key()
 ALLOWED_HOSTS = os.getenv("HOSTS", "localhost,127.0.0.1,testserver,app").split(",")
 INSTALLED_APPS = ["board"]
 DATABASES = {"default": {
