@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 import time
 from django.db.models import BooleanField, Case, When, Value
 from .models import Comment
@@ -26,18 +27,24 @@ class CommentRepository:
         return {"count": roots.count(), "rows": items+list(replies)}
 
 
+@dataclass(frozen=True)
+class ClientContext:
+    author_id: int | None
+    fingerprint: str
+    device: str
+
 class CommentService:
     def __init__(self, repository, policy, files):
         self.repository = repository
         self.policy = policy
         self.files = files
 
-    def publish(self, data, request):
+    def publish(self, data, client: ClientContext):
         self.policy.validate(data)
         parent = data.get("parent")
         check(parent is None or type(parent) is int)
         target = self.repository.get(parent) if parent is not None else None
-        return self.repository.create(author_id=data.get("author_id"), name=data["name"], email=data["email"], home=data.get("home",""),
+        return self.repository.create(author_id=client.author_id, name=data["name"], email=data["email"], home=data.get("home",""),
             body=data["body"], created=time.time_ns()//1000000, parent=target,
-            root=(target.root or target.pk) if target else None, ip=request.fingerprint,
-            agent="mobile" if any(k in request.headers.get("User-Agent","").lower() for k in ("mobile","android","iphone")) else "other", attachment=self.files.decode(data.get("attachment")))
+            root=(target.root or target.pk) if target else None, ip=client.fingerprint,
+            agent=client.device, attachment=self.files.decode(data.get("attachment")))

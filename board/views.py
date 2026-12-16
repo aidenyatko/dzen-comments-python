@@ -13,7 +13,7 @@ from django.urls import path
 from django.views.static import serve
 from PIL import Image, ImageDraw, ImageFont
 from .models import Comment
-from .comments import CommentService, CommentRepository
+from .comments import CommentService, CommentRepository, ClientContext
 from .validation import AttachmentService, CommentPolicy, check, encode
 from .graph import graphql_view
 from .search import CommentIndex
@@ -32,8 +32,7 @@ class Challenge:
         return jwt.encode({"iss":"margin", "aud":self.audience, "sub":key,
             "exp":datetime.now(timezone.utc)+timedelta(seconds=180)}, settings.SECRET_KEY, algorithm="HS256")
 
-    def consume(self, request, data):
-        header = request.headers.get("Authorization", "")
+    def consume(self, header, data):
         token = header.removeprefix("Bearer ")
         claims = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"],
             audience=self.audience, issuer="margin", options={"require":["exp","sub"]})
@@ -92,9 +91,11 @@ def handle(request):
         if not user:
             return JsonResponse({"code":"session_expired", "error":"Sign in again"}, status=401)
         data.update(name=user.name, email=user.email, author_id=user.pk)
-    if not challenge.consume(request, data):
+    if not challenge.consume(request.headers.get('Authorization',''), data):
         return JsonResponse({"error":"Incorrect or expired CAPTCHA"}, status=400)
-    row = service.publish(data, request)
+    mobile = any(k in request.headers.get("User-Agent","").lower() for k in ("mobile","android","iphone"))
+    client = ClientContext(data.get("author_id"), request.fingerprint, "mobile" if mobile else "other")
+    row = service.publish(data, client)
     store.incr("generation")
     return JsonResponse({"id":row.pk}, status=201)
 
