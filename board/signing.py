@@ -3,6 +3,7 @@ import secrets
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+
 def signing_key() -> str:
     key = os.getenv("JWT_SIGNING_KEY") or os.getenv("SECRET_KEY")
     if not key:

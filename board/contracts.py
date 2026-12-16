@@ -1,5 +1,6 @@
 from typing import NotRequired, TypedDict
 
+
 class Draft(TypedDict):
     name: str
     email: str
