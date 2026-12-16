@@ -33,7 +33,7 @@ with connect("ws://127.0.0.1:8000/ws") as socket:
     with psycopg.connect() as db:
         db.execute("""INSERT INTO comments(name,email,home,body,created,ip,agent,attachment)
             VALUES('Tester','test@example.org','','Hello',123,'127.0.0.1','test','')""")
-    assert socket.recv(timeout=15) == "updated"
+    assert json.loads(socket.recv(timeout=15))["root"] == 0
 assert request("/comments")[1]["count"] == count+1
 feed = request("/graphql", {"query":"{threads(first:1){items{id body}}}"})[1]
 item = feed["data"]["threads"]["items"][0]
