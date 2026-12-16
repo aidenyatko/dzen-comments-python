@@ -17,7 +17,7 @@ from .comments import CommentService, CommentRepository
 from .validation import AttachmentService, CommentPolicy, check, encode
 from .graph import graphql_view
 from .search import CommentIndex
-from .sessions import sessions
+from .session_controller import sessions
 
 store = redis.Redis(host="redis", decode_responses=True)
 repository = CommentRepository()
