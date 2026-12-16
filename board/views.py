@@ -13,7 +13,7 @@ from django.urls import path
 from django.views.static import serve
 from PIL import Image, ImageDraw, ImageFont
 from .models import Comment
-from .comments import CommentService, CommentRepository, ClientContext
+from .comments import CommentService, CommentRepository, ClientContext, PublicationConflict
 from .validation import AttachmentService, CommentPolicy, check, encode
 from .graph import graphql_view
 from .search import CommentIndex
@@ -74,6 +74,15 @@ def listing(request):
     response["X-Cache"] = "MISS"
     return response
 
+class IncorrectCode(Exception):
+    pass
+
+def invalidate():
+    try:
+        store.incr("generation")
+    except redis.RedisError:
+        print('{"event":"cache_invalidation_delayed"}', flush=True)
+
 def handle(request):
     if request.method == "GET" and request.path == "/comments":
         return listing(request)
@@ -91,17 +100,22 @@ def handle(request):
         if not user:
             return JsonResponse({"code":"session_expired", "error":"Sign in again"}, status=401)
         data.update(name=user.name, email=user.email, author_id=user.pk)
-    if not challenge.consume(request.headers.get('Authorization',''), data):
-        return JsonResponse({"error":"Incorrect or expired CAPTCHA"}, status=400)
+    def verify():
+        if not challenge.consume(request.headers.get('Authorization',''), data):
+            raise IncorrectCode
     mobile = any(k in request.headers.get("User-Agent","").lower() for k in ("mobile","android","iphone"))
     client = ClientContext(data.get("author_id"), request.fingerprint, "mobile" if mobile else "other")
-    row = service.publish(data, client)
-    store.incr("generation")
+    row = service.publish(data, client, request.headers.get("Idempotency-Key"), verify)
+    invalidate()
     return JsonResponse({"id":row.pk}, status=201)
 
 def comments(request):
     try:
         return handle(request)
+    except PublicationConflict:
+        return JsonResponse({"error":"Publication key already used with different content"}, status=409)
+    except IncorrectCode:
+        return JsonResponse({"error":"Incorrect or expired CAPTCHA"}, status=400)
     except jwt.InvalidTokenError:
         return JsonResponse({"error":"Refresh your verification code"}, status=401)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, ValidationError, ParseError, DefusedXmlException, Comment.DoesNotExist, Image.DecompressionBombError):

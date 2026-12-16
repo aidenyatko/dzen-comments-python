@@ -9,6 +9,8 @@ class Account(models.Model):
         db_table = "accounts"
 
 class Comment(models.Model):
+    publication_key = models.CharField(max_length=64, unique=True, null=True)
+    publication_hash = models.CharField(max_length=64, null=True)
     author = models.ForeignKey(Account, null=True, on_delete=models.SET_NULL)
     name = models.CharField(max_length=64)
     email = models.EmailField()
