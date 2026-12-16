@@ -43,3 +43,17 @@ class CommentTests(TestCase):
                 output = AttachmentService().decode(encode("image/"+kind.lower(),image))
                 with Image.open(BytesIO(b64decode(output.split(",")[1]))) as result:
                     self.assertEqual(result.size,(320,160))
+
+    def test_repeated_publication(self):
+        challenge = self.client.get("/captcha").json()
+        key = challenge["id"]
+        data = dict(id=key, code=store.get("challenge:"+key), name="Jane", email="j@example.com", body="Once")
+        def send():
+            return self.client.post("/comments", data, content_type="application/json",
+                HTTP_IDEMPOTENCY_KEY="unique-retry-key-001", HTTP_AUTHORIZATION="Bearer "+challenge["token"])
+        first = send()
+        self.assertEqual(first.status_code,201)
+        self.assertEqual(send().json(),first.json())
+        data["body"] = "Other"
+        self.assertEqual(send().status_code,409)
+        self.assertEqual(self.client.get("/comments").json()["count"],1)
