@@ -15,17 +15,25 @@ services:
       - ./postgres.sql:/docker-entrypoint-initdb.d/01-comments.sql:ro
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "margin", "-d", "margin"]
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'margin', '-d', 'margin']
       interval: 3s
       retries: 40
   app:
     build: .
     environment:
       <<: *db
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-}
       SEARCH_PASSWORD: ${SEARCH_PASSWORD:-local-search-password}
-    ports: ["127.0.0.1:3102:8000"]
+    volumes: ['signing:/run/margin']
+    ports: ['127.0.0.1:3102:8000']
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')",
+        ]
       interval: 5s
       timeout: 3s
       retries: 40
@@ -38,10 +46,10 @@ services:
   redis:
     image: redis:7-alpine
     command: redis-server --appendonly yes
-    volumes: ["state:/data"]
+    volumes: ['state:/data']
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 3s
       timeout: 2s
       retries: 30
@@ -51,10 +59,14 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: board
       RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-local-board}
-    volumes: ["broker:/var/lib/rabbitmq"]
+    volumes: ['broker:/var/lib/rabbitmq']
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
+      test:
+        [
+          'CMD-SHELL',
+          'rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity',
+        ]
       interval: 6s
       timeout: 12s
       retries: 30
@@ -74,7 +86,13 @@ services:
       rabbit:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import os,time; assert time.time()-os.stat('/tmp/ready').st_mtime<15"]
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import os,time; assert time.time()-os.stat('/tmp/ready').st_mtime<15",
+        ]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -83,15 +101,19 @@ services:
     restart: unless-stopped
     environment:
       discovery.type: single-node
-      node.store.allow_mmap: "false"
-      xpack.security.enabled: "true"
-      xpack.security.http.ssl.enabled: "false"
-      xpack.ml.enabled: "false"
-      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+      node.store.allow_mmap: 'false'
+      xpack.security.enabled: 'true'
+      xpack.security.http.ssl.enabled: 'false'
+      xpack.ml.enabled: 'false'
+      ES_JAVA_OPTS: '-Xms512m -Xmx512m'
       ELASTIC_PASSWORD: ${SEARCH_PASSWORD:-local-search-password}
-    volumes: ["indexdata:/usr/share/elasticsearch/data"]
+    volumes: ['indexdata:/usr/share/elasticsearch/data']
     healthcheck:
-      test: ["CMD-SHELL","curl -fsS -u elastic:$$ELASTIC_PASSWORD http://localhost:9200/_cluster/health || exit 1"]
+      test:
+        [
+          'CMD-SHELL',
+          'curl -fsS -u elastic:$$ELASTIC_PASSWORD http://localhost:9200/_cluster/health || exit 1',
+        ]
       interval: 8s
       timeout: 6s
       retries: 40
@@ -108,6 +130,7 @@ services:
       elastic:
         condition: service_healthy
 volumes:
+  signing:
   indexdata:
   postgres:
   state:

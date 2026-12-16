@@ -1,8 +1,8 @@
 services:
   app:
     environment:
-      HOSTS: "localhost,127.0.0.1,app,${DOMAIN}"
-      BEHIND_CADDY: "1"
+      HOSTS: 'localhost,127.0.0.1,app,${DOMAIN}'
+      BEHIND_CADDY: '1'
   caddy:
     image: caddy:2-alpine
     network_mode: host

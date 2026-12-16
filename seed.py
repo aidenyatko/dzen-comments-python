@@ -24,5 +24,9 @@ with psycopg.connect() as db:
     
     
   """)
-    print(db.execute("SELECT count(*), count(distinct name), count(*) filter(where parent is null) FROM comments").fetchone())
+    print(
+        db.execute(
+            "SELECT count(*), count(distinct name), count(*) filter(where parent is null) FROM comments"
+        ).fetchone()
+    )
 cache.incr("generation")

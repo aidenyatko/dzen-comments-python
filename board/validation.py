@@ -1,3 +1,5 @@
+from __future__ import annotations
+from .contracts import Draft
 import base64
 import re
 from io import BytesIO
@@ -7,15 +9,18 @@ from PIL import Image, ImageOps
 
 url = URLValidator(schemes=["http", "https"])
 
-def check(condition):
+
+def check(condition: object) -> None:
     if not condition:
         raise ValueError
 
-def encode(kind, buffer):
+
+def encode(kind: str, buffer: BytesIO) -> str:
     return "data:" + kind + ";base64," + base64.b64encode(buffer.getvalue()).decode()
 
+
 class CommentPolicy:
-    def validate(self, data):
+    def validate(self, data: Draft) -> None:
         check(re.fullmatch("[a-zA-Z0-9]{1,64}", data["name"]))
         validate_email(data["email"])
         check(len(data["email"]) <= 254)
@@ -24,7 +29,9 @@ class CommentPolicy:
             check(len(data["home"]) <= 500)
         body = data["body"]
         check(len(body) <= 5000 and not re.search(r"<[!?]|<[^>]*/>", body))
-        parser = iterparse(BytesIO(("<root>" + body + "</root>").encode()), events=("start-ns", "end"))
+        parser = iterparse(
+            BytesIO(("<root>" + body + "</root>").encode()), events=("start-ns", "end")
+        )
         for event, _ in parser:
             check(event != "start-ns")
         root = parser.root
@@ -40,7 +47,7 @@ class CommentPolicy:
 
 
 class AttachmentService:
-    def decode(self, value):
+    def decode(self, value: str | None) -> str:
         if not value:
             return ""
         prefix, payload = value.split(",", 1)
@@ -49,7 +56,8 @@ class AttachmentService:
             check(len(raw) <= 102400 and "\0" not in raw.decode())
             return value
         with Image.open(BytesIO(raw), formats=["JPEG", "GIF", "PNG"]) as image:
-            check(prefix == "data:image/" + image.format.lower() + ";base64")
+            check(image.format is not None)
+            check(prefix == "data:image/" + (image.format or "").lower() + ";base64")
             check(image.width * image.height <= 20000000)
             result = ImageOps.exif_transpose(image).convert("RGBA")
             result.thumbnail((320, 240))
