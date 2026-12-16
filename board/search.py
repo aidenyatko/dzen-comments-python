@@ -1,3 +1,7 @@
+from __future__ import annotations
+from typing import TYPE_CHECKING, Any
+if TYPE_CHECKING:
+    from django.http import HttpRequest, JsonResponse
 import base64
 import json
 import os
@@ -9,16 +13,16 @@ import psycopg
 
 class CommentIndex:
     @staticmethod
-    def call(path="", method="GET", payload=None):
+    def call(path: str="", method: str="GET", payload: str|dict[str,Any]|None=None) -> dict[str,Any]:
         auth = base64.b64encode(("elastic:"+os.environ["SEARCH_PASSWORD"]).encode()).decode()
         bulk = isinstance(payload, str)
         headers = {"Authorization":"Basic "+auth, "Content-Type":"application/x-ndjson" if bulk else "application/json"}
-        data = (payload if bulk else json.dumps(payload)).encode() if payload is not None else None
+        data = (payload if isinstance(payload,str) else json.dumps(payload)).encode() if payload is not None else None
         req = Request("http://elastic:9200/discussion"+path, data=data, method=method, headers=headers)
         with urlopen(req, timeout=12) as response:
-            return True if method == "HEAD" else json.load(response)
+            return {} if method == "HEAD" else json.load(response)
 
-    def create(self, db):
+    def create(self, db: psycopg.Connection) -> None:
         try:
             self.call(method="HEAD")
         except HTTPError as error:
@@ -28,12 +32,12 @@ class CommentIndex:
                 "properties":{"body":{"type":"text"}, "name":{"type":"text"}}}})
             db.execute("INSERT INTO search_queue(id) SELECT id FROM comments ON CONFLICT DO NOTHING")
 
-    def sync(self, db):
+    def sync(self, db: psycopg.Connection) -> bool:
         rows = db.execute("""SELECT q.id,q.version,c.name,c.body FROM search_queue q
             LEFT JOIN comments c ON c.id=q.id ORDER BY q.id LIMIT 250""").fetchall()
         if not rows:
             return False
-        lines = []
+        lines: list[dict[str,Any]] = []
         for pk, version, name, body in rows:
             if body is None:
                 lines.append({"delete":{"_id":str(pk)}})
@@ -48,14 +52,14 @@ class CommentIndex:
             WHERE q.id=sent.id AND q.version=sent.version""", ([r[0] for r in rows],[r[1] for r in rows]))
         return True
 
-    def run(self):
+    def run(self) -> None:
         with psycopg.connect(autocommit=True) as db:
             self.create(db)
             while True:
                 if not self.sync(db):
                     time.sleep(0.75)
 
-    def query(self, request):
+    def query(self, request: HttpRequest) -> JsonResponse:
         from django.http import JsonResponse
         from .graph import DiscussionQueries
         term = request.GET.get("q","").strip()

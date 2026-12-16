@@ -1,3 +1,5 @@
+from __future__ import annotations
+from asgiref.typing import ASGIReceiveCallable, ASGISendCallable, Scope
 import asyncio
 import json
 import os
@@ -12,14 +14,14 @@ http = get_asgi_application()
 
 
 class DiscussionHub:
-    def __init__(self):
-        self.channels = defaultdict(set)
-        self.pending = defaultdict(set)
-        self.timer = None
+    def __init__(self) -> None:
+        self.channels: defaultdict[int,set[asyncio.Queue[str|None]]] = defaultdict(set)
+        self.pending: defaultdict[int,set[int]] = defaultdict(set)
+        self.timer: asyncio.TimerHandle|None = None
         self.ready = asyncio.Event()
         self.cache = redis.Redis(host="redis")
 
-    async def listen(self):
+    async def listen(self) -> None:
         while True:
             try:
                 async with self.cache.pubsub() as stream:
@@ -39,7 +41,7 @@ class DiscussionHub:
                 self.ready.clear()
                 await asyncio.sleep(1)
 
-    def flush(self):
+    def flush(self) -> None:
         self.timer = None
         for root, parents in self.pending.items():
             message = json.dumps({"root":root,"parents":list(parents)})
@@ -51,10 +53,10 @@ class DiscussionHub:
                     queue.put_nowait(message)
         self.pending.clear()
 
-    async def connect(self, receive, send):
-        queue = asyncio.Queue(maxsize=16)
-        joined = set()
-        def subscribe(roots):
+    async def connect(self, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+        queue: asyncio.Queue[str|None] = asyncio.Queue(maxsize=16)
+        joined: set[int] = set()
+        def subscribe(roots: set[int]) -> None:
             for root in joined - roots:
                 self.channels[root].discard(queue)
                 if not self.channels[root]:
@@ -65,23 +67,25 @@ class DiscussionHub:
             joined.update(roots)
 
         await self.ready.wait()
-        await send({"type":"websocket.accept"})
+        await send({"type":"websocket.accept","subprotocol":None,"headers":[]})
         subscribe({0})
-        async def forward():
+        async def forward() -> None:
             while True:
                 message = await queue.get()
                 if message is None:
-                    await send({"type":"websocket.close","code":1013})
+                    await send({"type":"websocket.close","code":1013,"reason":""})
                     return
-                await asyncio.wait_for(send({"type":"websocket.send", "text":message}),10)
+                await asyncio.wait_for(send({"type":"websocket.send","bytes":None, "text":message}),10)
 
-        async def watch():
+        async def watch() -> None:
             while True:
                 event = await receive()
                 if event["type"] == "websocket.disconnect":
                     return
                 try:
-                    text = event.get("text","")
+                    if event["type"] != "websocket.receive":
+                        raise ValueError
+                    text = event.get("text") or ""
                     if len(text)>1024:
                         raise ValueError
                     data = json.loads(text)
@@ -90,7 +94,7 @@ class DiscussionHub:
                         raise ValueError
                     subscribe(set(roots) | ({0} if data.get("listing") else set()))
                 except (TypeError, KeyError, ValueError):
-                    await send({"type":"websocket.close","code":1008})
+                    await send({"type":"websocket.close","code":1008,"reason":""})
                     return
 
         tasks = [asyncio.create_task(forward()), asyncio.create_task(watch())]
@@ -105,7 +109,7 @@ class DiscussionHub:
 
 hub = DiscussionHub()
 
-async def application(scope, receive, send):
+async def application(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
     if scope["type"] == "http":
         return await http(scope,receive,send)
     if scope["type"] == "lifespan":
@@ -119,5 +123,5 @@ async def application(scope, receive, send):
         return await send({"type":"lifespan.shutdown.complete"})
     await receive()
     if scope["path"] != "/ws":
-        return await send({"type":"websocket.close"})
+        return await send({"type":"websocket.close","code":1008,"reason":"Unknown endpoint"})
     await hub.connect(receive,send)

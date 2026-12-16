@@ -1,14 +1,17 @@
+from __future__ import annotations
+from typing import Any
+from django.http import HttpResponse
 from django.test import TestCase
 from .views import store
 
 class CommentTests(TestCase):
-    def post(self, **fields):
+    def post(self, **fields: Any) -> HttpResponse:
         challenge = self.client.get("/captcha").json()
         key = challenge["id"]
         data = dict(id=key, code=store.get("challenge:"+key), name="Jane", email="j@example.com", body="Hello")
         return self.client.post("/comments", data | fields, content_type="application/json", HTTP_AUTHORIZATION="Bearer "+challenge["token"])
 
-    def test_invalid(self):
+    def test_invalid(self) -> None:
         for body in [
           "<i>open",
           "<strong><i>x</strong></i>",
@@ -21,7 +24,7 @@ class CommentTests(TestCase):
             self.assertEqual(self.post(body=body).status_code, 400)
         self.assertEqual(self.post(code="").status_code, 400)
 
-    def test_thread(self):
+    def test_thread(self) -> None:
         root = self.post(body="<strong>Hello</strong>").json()["id"]
         self.assertEqual(self.post(parent=root, attachment="data:text/plain;base64,SGk=").status_code, 201)
         result = self.client.get("/comments").json()
@@ -41,10 +44,10 @@ class CommentTests(TestCase):
         self.assertEqual(len({r["id"] for r in first["rows"]+more["rows"]}),22)
         self.assertNotIn("ip", result["rows"][0])
 
-    def test_valid_fragment(self):
+    def test_valid_fragment(self) -> None:
         self.assertEqual(self.post(body="Example xmlns value <a href=\"https://example.org\" title=\"xmlns\"><code><i><strong>Hi &amp; bye</strong></i></code></a>").status_code, 201)
 
-    def test_image_formats(self):
+    def test_image_formats(self) -> None:
         from .validation import AttachmentService, encode, Image, BytesIO
         from base64 import b64decode
         for kind in ("PNG", "GIF", "JPEG"):
@@ -55,11 +58,11 @@ class CommentTests(TestCase):
                 with Image.open(BytesIO(b64decode(output.split(",")[1]))) as result:
                     self.assertEqual(result.size,(320,160))
 
-    def test_repeated_publication(self):
+    def test_repeated_publication(self) -> None:
         challenge = self.client.get("/captcha").json()
         key = challenge["id"]
         data = dict(id=key, code=store.get("challenge:"+key), name="Jane", email="j@example.com", body="Once")
-        def send():
+        def send() -> HttpResponse:
             return self.client.post("/comments", data, content_type="application/json",
                 HTTP_IDEMPOTENCY_KEY="unique-retry-key-001", HTTP_AUTHORIZATION="Bearer "+challenge["token"])
         first = send()

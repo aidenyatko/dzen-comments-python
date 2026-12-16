@@ -1,3 +1,6 @@
+from __future__ import annotations
+from django.http import HttpRequest
+from .models import Account
 import json
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -6,13 +9,13 @@ from django.http import JsonResponse
 from .sessions import SessionService
 
 class SessionController:
-    def __init__(self):
+    def __init__(self) -> None:
         self.service = SessionService()
 
-    def resolve(self, request, kind="access", consume=False):
+    def resolve(self, request: HttpRequest, kind: str="access", consume: bool=False) -> Account|None:
         return self.service.resolve(request.COOKIES.get("py_"+kind,""),kind,consume)
 
-    def issue(self, user, status=200):
+    def issue(self, user: Account, status: int=200) -> JsonResponse:
         response = self.identity(user,status)
         tokens = self.service.issue(user)
         for kind, path, ttl in self.service.cookies:
@@ -21,12 +24,12 @@ class SessionController:
         return response
 
     @staticmethod
-    def identity(user, status=200):
+    def identity(user: Account|None, status: int=200) -> JsonResponse:
         if not user:
             return JsonResponse({"error":"Sign in again"}, status=401)
         return JsonResponse({"id":user.pk,"name":user.name,"email":user.email}, status=status)
 
-    def handle(self, request, action):
+    def handle(self, request: HttpRequest, action: str) -> JsonResponse:
         if request.method == "GET" and action == "me":
             return self.identity(self.resolve(request))
         if request.method != "POST" or request.content_type != "application/json":

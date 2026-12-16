@@ -1,3 +1,8 @@
+from __future__ import annotations
+from typing import Any, Callable, Mapping
+from django.db.models import QuerySet
+from .validation import CommentPolicy, AttachmentService
+from .contracts import Draft
 import hashlib
 import json
 import re
@@ -9,16 +14,16 @@ from .models import Comment
 from .validation import check
 
 class CommentRepository:
-    def __init__(self, model=Comment):
+    def __init__(self, model: type[Comment]=Comment) -> None:
         self.model = model
 
-    def get(self, pk):
+    def get(self, pk: int) -> Comment:
         return self.model.objects.get(pk=pk)
 
-    def create(self, **fields):
+    def create(self, **fields: Any) -> Comment:
         return self.model.objects.create(**fields)
 
-    def listing(self, query):
+    def listing(self, query: Mapping[str,str]) -> dict[str, Any]:
         sort = query.get("sort", "created")
         direction = query.get("direction", "desc")
         page = int(query.get("page", 1))
@@ -29,13 +34,13 @@ class CommentRepository:
         items = list(roots[(page-1)*25:page*25])
         return {"count": roots.count(), "rows": items}
 
-    def public_rows(self):
+    def public_rows(self) -> QuerySet:
         return self.model.objects.annotate(
             file=Case(When(attachment="", then=Value(False)),default=Value(True),output_field=BooleanField()),
             hasReplies=Exists(self.model.objects.filter(parent_id=OuterRef("pk"))),
         ).values("id","name","email","home","body","created","parent","root","file","hasReplies")
 
-    def children(self, parent, before=None):
+    def children(self, parent: int, before: str|None=None) -> dict[str, Any]:
         check(0<parent<=2147483647)
         rows=self.public_rows().filter(parent_id=parent)
         if before is not None:
@@ -48,7 +53,7 @@ class CommentRepository:
 class PublicationConflict(Exception):
     pass
 
-def digest(values):
+def digest(values: list[object]) -> str:
     return hashlib.sha256(json.dumps(values, separators=(",",":")).encode()).hexdigest()
 
 @dataclass(frozen=True)
@@ -58,13 +63,13 @@ class ClientContext:
     device: str
 
 class CommentService:
-    def __init__(self, repository, policy, files):
+    def __init__(self, repository: CommentRepository, policy: CommentPolicy, files: AttachmentService) -> None:
         self.repository = repository
         self.policy = policy
         self.files = files
 
     @transaction.atomic
-    def publish(self, data, client: ClientContext, request_key, verify):
+    def publish(self, data: Draft, client: ClientContext, request_key: str|None, verify: Callable[[], None]) -> Comment:
         key = payload_hash = None
         if request_key is not None:
             check(re.fullmatch("[A-Za-z0-9_-]{16,128}", request_key))
