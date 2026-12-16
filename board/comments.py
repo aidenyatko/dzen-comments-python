@@ -4,7 +4,7 @@ import re
 from django.db import transaction, connection
 from dataclasses import dataclass
 import time
-from django.db.models import BooleanField, Case, When, Value
+from django.db.models import Exists, OuterRef, BooleanField, Case, When, Value
 from .models import Comment
 from .validation import check
 
@@ -24,11 +24,25 @@ class CommentRepository:
         page = int(query.get("page", 1))
         check(sort in ("name", "email", "created") and direction in ("asc", "desc") and 1 <= page <= 9999999)
         prefix = "-" if direction == "desc" else ""
-        rows = self.model.objects.annotate(file=Case(When(attachment="", then=Value(False)), default=Value(True), output_field=BooleanField())).values("id","name","email","home","body","created","parent","root","file")
+        rows = self.public_rows()
         roots = rows.filter(root=None).order_by(prefix+sort, prefix+"id")
         items = list(roots[(page-1)*25:page*25])
-        replies = rows.filter(root__in=[r["id"] for r in items]).order_by("id")
-        return {"count": roots.count(), "rows": items+list(replies)}
+        return {"count": roots.count(), "rows": items}
+
+    def public_rows(self):
+        return self.model.objects.annotate(
+            file=Case(When(attachment="", then=Value(False)),default=Value(True),output_field=BooleanField()),
+            hasReplies=Exists(self.model.objects.filter(parent_id=OuterRef("pk"))),
+        ).values("id","name","email","home","body","created","parent","root","file","hasReplies")
+
+    def children(self, parent, before=None):
+        check(0<parent<=2147483647)
+        rows=self.public_rows().filter(parent_id=parent)
+        if before is not None:
+            check(0<int(before)<=2147483647)
+            rows=rows.filter(pk__lt=int(before))
+        items=list(rows.order_by("-id")[:21])
+        return {"rows":items[:20],"next":items[19]["id"] if len(items)>20 else None}
 
 
 class PublicationConflict(Exception):

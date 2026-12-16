@@ -1,3 +1,4 @@
+import json
 import os
 import time
 from pathlib import Path
@@ -24,18 +25,19 @@ class EventWorker:
         self.cache.eval("""
             if redis.call('SET', 'event:'..ARGV[1], '1', 'NX', 'EX', 86400) then
               redis.call('INCR','generation')
-              redis.call('PUBLISH','updates',ARGV[1])
+              redis.call('PUBLISH','updates',ARGV[2])
             end
             return 1
-        """, 0, body)
+        """, 0, json.loads(body)["id"], body)
         channel.basic_ack(method.delivery_tag)
 
     def run(self):
         with psycopg.connect(autocommit=True) as db:
             while True:
-                rows = db.execute("SELECT id FROM comment_events ORDER BY id LIMIT 128").fetchall()
-                for (pk,) in rows:
-                    self.publisher.basic_publish("", self.queue, str(pk).encode(), mandatory=True,
+                rows = db.execute("SELECT c.id,c.parent,c.root FROM comment_events e JOIN comments c ON e.id=c.id ORDER BY e.id LIMIT 128").fetchall()
+                for pk,parent,root in rows:
+                    payload = json.dumps({"id":pk,"parent":parent,"root":root}).encode()
+                    self.publisher.basic_publish("", self.queue, payload, mandatory=True,
                         properties=pika.BasicProperties(delivery_mode=2, message_id=str(pk)))
                 if rows:
                     db.execute("DELETE FROM comment_events WHERE id=ANY(%s)", ([row[0] for row in rows],))
